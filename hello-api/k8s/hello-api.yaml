@@ -1,0 +1,98 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello-api
+  namespace: hello-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hello-api
+  template:
+    metadata:
+      labels:
+        app: hello-api
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532 # lets the non-root user read the TLS key
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hello-api
+          image: hello-api:dev
+          # Loaded into k3s by deploy.sh; there is no registry to pull from.
+          imagePullPolicy: Never
+          env:
+            - name: TLS_CERT_PATH
+              value: /tls/tls.crt
+            - name: TLS_KEY_PATH
+              value: /tls/tls.key
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: HTTPS
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: HTTPS
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: hello-api-tls
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-api
+  namespace: hello-api
+spec:
+  selector:
+    app: hello-api
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+# Traefik routes on SNI and passes the TLS stream through untouched, so the
+# service itself terminates HTTPS.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
+metadata:
+  name: hello-api
+  namespace: hello-api
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: HostSNI(`hello.localhost`)
+      services:
+        - name: hello-api
+          port: 443
+  tls:
+    passthrough: true

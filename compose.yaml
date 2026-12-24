@@ -1,0 +1,36 @@
+# Single-node k3s cluster (control plane + workloads) in one container.
+name: edge-computing-poc
+
+services:
+  k3s:
+    image: rancher/k3s:v1.37.4-k3s1
+    command: server
+    # Becomes the node name; keep it fixed so recreating the container
+    # rejoins as the same node.
+    hostname: k3s-server
+    # k3s runs its own containerd and manages cgroups, mounts and iptables.
+    privileged: true
+    restart: unless-stopped
+    tmpfs:
+      - /run
+      - /var/run
+    ports:
+      # Bound to localhost only.
+      - "127.0.0.1:6443:6443" # Kubernetes API
+      - "127.0.0.1:8080:80"   # Ingress HTTP (Traefik)
+      - "127.0.0.1:8443:443"  # Ingress HTTPS (Traefik)
+    volumes:
+      # Cluster state, images and local-path persistent volumes.
+      - k3s-data:/var/lib/rancher/k3s
+      # Node password and kubeconfig; must survive along with k3s-data.
+      - k3s-config:/etc/rancher
+    healthcheck:
+      test: ["CMD", "kubectl", "wait", "--for=condition=Ready", "node/k3s-server", "--timeout=5s"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+
+volumes:
+  k3s-data:
+  k3s-config:
